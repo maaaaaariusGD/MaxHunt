@@ -1,157 +1,232 @@
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-const $ = id => document.getElementById(id);
+const $ = id => document.getElementById(id), val = id => $(id).value;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-let gid = localStorage.gid, S, pos, watch, timer, map, me, zone, audio, lock, last = {};
+const radio = n => document.querySelector(`[name=${n}]:checked`).value;
+const btn = (label, a, cls = '', extra = '') => `<button class="${cls}" data-a="${a}" ${extra}>${label}</button>`;
+let gid = localStorage.gid, S, X = {}, pos, watch, timer, audio, lock, sent = 0, last = {}, tab = 'map', placing = false, zone, markers = [], meDot;
 const say = t => $('msg').textContent = t || '';
+const html = (id, v) => { if (last[id] !== v) $(id).innerHTML = last[id] = v; };
+
+// Carte
+const STYLES = ['https://tiles.openfreemap.org/styles/fiord', 'https://tiles.openfreemap.org/styles/liberty'];
+let styleNo = 0;
+const map = new maplibregl.Map({ container: 'map', style: STYLES[0], center: [2.35, 48.85], zoom: 14, attributionControl: false });
+map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-left');
+const M = 111320, cos = a => Math.cos(a * Math.PI / 180);
+function ring(z) {
+  const pt = (x, y) => [z.lng + x / (M * cos(z.lat)), z.lat + y / M], w = z.radius, h = z.h2;
+  if (z.shape !== 'cercle') return [pt(-w, -h), pt(w, -h), pt(w, h), pt(-w, h), pt(-w, -h)];
+  return Array.from({ length: 65 }, (_, i) => pt(w * Math.cos(i * Math.PI / 32), w * Math.sin(i * Math.PI / 32)));
+}
+const geo = () => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: zone ? [ring(zone)] : [] } });
+function paint() {
+  try {
+    if (map.getSource('zone')) return;
+    map.addSource('zone', { type: 'geojson', data: geo() });
+    map.addLayer({ id: 'zf', type: 'fill', source: 'zone', paint: { 'fill-color': '#ff4d6d', 'fill-opacity': .12 } });
+    map.addLayer({ id: 'zl', type: 'line', source: 'zone', paint: { 'line-color': '#ff4d6d', 'line-width': 4 } });
+  } catch (e) { /* style pas encore prêt */ }
+}
+map.on('styledata', paint);
+function drawZone(z) { zone = z; map.getSource('zone') ? map.getSource('zone').setData(geo()) : paint(); }
+function marker(lat, lng, color, label) {
+  const el = document.createElement('div'); el.className = 'dot'; el.style.background = color;
+  const m = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]);
+  if (label) m.setPopup(new maplibregl.Popup().setText(label));
+  return m.addTo(map);
+}
+function showMe(c) { meDot?.remove(); meDot = marker(c.latitude, c.longitude, '#2f8cff'); }
+const locate = (ok) => navigator.geolocation.getCurrentPosition(({ coords: c }) => { showMe(c); map.jumpTo({ center: [c.longitude, c.latitude], zoom: 15 }); ok?.(); },
+  () => say('Autorise la localisation pour voir la carte autour de toi.'), { enableHighAccuracy: true });
+function inZone(g) {
+  const dy = (pos.latitude - g.lat) * M, dx = (pos.longitude - g.lng) * M * cos(g.lat);
+  return g.shape === 'cercle' ? Math.hypot(dx, dy) <= g.radius : Math.abs(dx) <= g.radius && Math.abs(dy) <= g.h2;
+}
+function draft() {
+  const c = map.getCenter(), shape = val('shape'), w = +val('w'), h = shape === 'rectangle' ? +val('h') : w;
+  $('wv').textContent = w + ' m'; $('hv').textContent = h + ' m'; $('hl').hidden = shape !== 'rectangle';
+  return { lat: c.lat, lng: c.lng, shape, radius: w, h2: h };
+}
+const preview = () => { if (placing) drawZone(draft()); };
+map.on('move', preview);
+$('place').oninput = preview;
+
+// Navigation
+function show(t) {
+  tab = t; placing = false; $('place').hidden = $('create').hidden = true;
+  document.querySelectorAll('nav button').forEach(b => b.dataset.t === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  document.querySelectorAll('[class*=tab-]').forEach(e => e.hidden = !e.classList.contains('tab-' + t));
+  $('hud').hidden = t !== 'map'; document.querySelector('nav').hidden = false;
+  if (!gid) drawZone(null);
+}
+const overlay = id => { show('map'); $('sheet').hidden = true; $(id).hidden = false; document.querySelector('nav').hidden = id === 'create'; };
 
 async function rpc(fn, args) {
   const { data, error } = await db.rpc(fn, args);
   if (error) { say(error.message); throw error; }
   return data;
 }
-function alertUser(freq = 660) {
+function alertUser(freq) {
   if (!$('sound').checked) return;
   navigator.vibrate?.(300);
   if (!audio) return;
-  const o = audio.createOscillator(); o.frequency.value = freq;
-  o.connect(audio.destination); o.start(); o.stop(audio.currentTime + .25);
+  const o = audio.createOscillator(); o.frequency.value = freq; o.connect(audio.destination); o.start(); o.stop(audio.currentTime + .25);
 }
-document.addEventListener('click', () => audio ||= new AudioContext());
-
+const wake = () => navigator.wakeLock?.request('screen').then(l => lock = l).catch(() => {});
 function gpsOn() {
   if (watch != null) return;
-  watch = navigator.geolocation.watchPosition(p => pos = p.coords,
-    () => say('Localisation refusée ou indisponible : autorisez-la dans le navigateur.'), { enableHighAccuracy: true });
-  navigator.wakeLock?.request('screen').then(l => lock = l).catch(() => {});
+  watch = navigator.geolocation.watchPosition(p => { pos = p.coords; showMe(pos); }, () => say('Localisation refusée ou indisponible : autorise-la dans le navigateur.'), { enableHighAccuracy: true });
+  wake();
 }
 function gpsOff() {
   if (watch != null) navigator.geolocation.clearWatch(watch);
   watch = pos = null; lock?.release(); lock = null;
 }
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (watch != null) wake(); if (gid) tick(); });
 
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && watch != null) navigator.wakeLock?.request('screen').then(l => lock = l).catch(() => {});
-  if (!document.hidden && gid) tick();
-});
 function enter(id) {
   gid = localStorage.gid = id; last = {};
-  $('home').hidden = true; $('game').hidden = false; say(); tick();
+  $('home').hidden = true; $('game').hidden = false; say(); show('map'); tick();
 }
 function home() {
-  clearTimeout(timer); gpsOff(); delete localStorage.gid; gid = null;
-  document.body.className = ''; $('home').hidden = false; $('game').hidden = true; stats();
+  clearTimeout(timer); gpsOff(); delete localStorage.gid; gid = S = null; X = {}; last = {};
+  markers.forEach(m => m.remove()); document.body.className = '';
+  $('home').hidden = false; $('game').hidden = $('tools').hidden = $('write').hidden = $('pill').hidden = true;
+  $('players').innerHTML = '<li>Rejoins une partie pour voir les joueurs.</li>'; $('chat').innerHTML = '<li>Le chat s’ouvre quand tu rejoins une partie.</li>'; $('reports').innerHTML = '';
+  show('map'); stats();
 }
 async function tick() {
   clearTimeout(timer);
   const id = gid; if (!id) return;
   try {
-    const playing = S?.game.id === id && S.game.status === 'playing';
-    if (playing && pos && Date.now() - sent >= S.game.gps_every * 1000 - 500) { sent = Date.now(); await rpc('ping', { g: id, p_lat: pos.latitude, p_lng: pos.longitude }); }
-    X = await rpc('extra', { g: id });
-    const s = await rpc('state', { g: id });
+    if (S?.game.id === id && S.game.status === 'playing' && pos && Date.now() - sent >= S.game.gps_every * 1000 - 500) { sent = Date.now(); await rpc('ping', { g: id, p_lat: pos.latitude, p_lng: pos.longitude }); }
+    const x = await rpc('extra', { g: id }), s = await rpc('state', { g: id });
     if (id !== gid) return;
-    S = s; render();
+    X = x; S = s; render();
   } catch (e) { if (e.message === 'Accès refusé') return home(); }
-  timer = setTimeout(tick, 3000);
+  clearTimeout(timer); timer = setTimeout(tick, 3000);
 }
 
-const btn = (label, action, alt) => `<button class="${alt ? 'alt' : ''}" data-a="${action}">${label}</button>`;
-function html(id, value) { if (last[id] !== value) $(id).innerHTML = last[id] = value; }
-
 function render() {
-  const { game: g, me: m, players, near } = S;
-  const host = g.host === m.uid, active = players.filter(p => !p.gone);
+  const { game: g, me: m, players, near } = S, host = g.host === m.uid, lobby = g.status === 'lobby', ended = g.status === 'ended';
+  const active = players.filter(p => !p.gone), others = active.filter(p => p.uid !== m.uid);
   const live = g.status === 'playing' && (m.role === 'chasseur' || !m.caught_at) && !m.elim;
   live ? gpsOn() : gpsOff();
-  document.body.className = g.status === 'lobby' ? '' : m.role;
-  let top = '', panel = '', actions = '';
-  const row = (p, extra) => `<li><span>${esc(p.name)}</span><span>${extra}</span></li>`;
-
-  if (g.status === 'lobby') {
-    top = `Code d’invitation<strong>${g.code}</strong>${g.mode}, ${g.duration / 60} min, zone de ${g.radius} m`;
-    panel = `<ul>${active.map(p => row(p, host
-      ? `<button class="alt" data-a="role" data-u="${p.uid}" data-r="${p.role}">${p.role}</button>` : p.role)).join('')}</ul>`;
-    if (host) actions = `<label>Nombre de chasseurs (tirage au sort)<input id="hunters" type="number" value="1" min="1"></label>`
-      + btn('Lancer avec rôles au hasard', 'random') + btn('Lancer avec les rôles affichés', 'manual', 1);
-  } else if (g.status === 'ended') {
+  document.body.className = lobby ? '' : m.role;
+  $('tools').hidden = $('write').hidden = false;
+  let top, actions = '';
+  if (lobby) {
+    top = `Code d’invitation<strong>${g.code}</strong><p>${active.length}/${g.max_players} joueurs · ${g.duration / 60} min · ${g.mode === 'infection' ? 'attrapé = chasseur' : 'attrapé = éliminé'}</p>`;
+    actions = host ? btn('Lancer la partie', 'start') : '<p>En attente du lancement par l’hôte.</p>';
+  } else if (ended) {
     const len = (new Date(g.ended_at) - new Date(g.started_at)) / 1000;
-    top = `Victoire des ${g.winner}<strong>${clock(len)}</strong>${S.history.length} capture(s)`;
-    panel = `<ul>${players.map(p => row(p, `${p.start_role}, ${p.start_role === 'fugitif' ? (p.caught_at ? 'trouvé' : 'en vie') + ', ' : ''}${p.captures} capture(s)`
-        + (p.start_role === 'fugitif' ? `, survie ${clock(p.caught_at ? (new Date(p.caught_at) - new Date(g.started_at)) / 1000 : len)}` : ''))).join('')}</ul>
-      <h2>Historique</h2><ul>${S.history.map(c => `<li>${clock(c.s)} : ${esc(c.h)} a capturé ${esc(c.t)}</li>`).join('')}</ul>`;
+    top = `Victoire : ${esc(g.winner)}<strong>${clock(len)}</strong><ul>${S.history.map(c => `<li>${clock(c.s)} : ${esc(c.h)} a attrapé ${esc(c.t)}</li>`).join('')}</ul>`;
     if (host) actions = btn('Rejouer avec le même groupe', 'again');
   } else {
-    const status = m.caught_at && m.role === 'fugitif' ? 'capturé' : 'en jeu';
-    top = `${m.role === 'chasseur' ? 'Chasseur' : 'Fugitif'}, ${status}<strong>${clock(S.left)}</strong>`;
-    if (g.status === 'paused') top += 'Pause de sécurité : arrêtez-vous. Localisation coupée.';
-    panel = `<ul>${active.map(p => row(p, `${p.caught_at ? 'capturé' : p.role}${p.out_zone ? ' ⚠ hors zone' : ''}${p.role === 'chasseur' ? `, ${p.captures} trouvé(s)` : ''}`)).join('')}</ul>`;
-    if (m.role === 'chasseur' && g.status === 'playing' && !m.elim) actions = '<input id="elimcode" inputmode="numeric" maxlength="4" placeholder="Code à 4 chiffres">' + btn('Valider le code', 'elim');
-    if (g.status === 'playing') actions += btn('Pause de sécurité', 'pause', 1);
-    else if (host) actions += btn('Reprendre la partie', 'pause');
+    top = `${m.role === 'chasseur' ? 'Chasseur' : m.caught_at ? 'Fugitif attrapé' : 'Fugitif'}<strong>${clock(S.left)}</strong>`;
+    if (g.status === 'paused') top += '<p>Pause de sécurité : arrête-toi. Localisation coupée.</p>';
+    actions = g.status === 'playing' ? (m.role === 'chasseur' && !m.elim ? btn('Valider le code', 'elim') : '') + btn('Pause de sécurité', 'pause', 'alt') : host ? btn('Reprendre la partie', 'pause') : '';
+    if (host) actions += btn('Terminer la partie', 'end', 'danger');
   }
-  html('top', top); html('panel', panel);
-  if (last.key !== actions) $('actions').innerHTML = (last.key = actions) + '<button class="alt" data-a="leave">Quitter la partie</button>';
+  html('top', top); html('actions', actions);
+  $('elimcode').hidden = !(g.status === 'playing' && m.role === 'chasseur' && !m.elim);
+  html('mycode', X.code && !ended ? `<p>Ton code secret : <b>${X.code}</b></p>` : '');
 
-  // QR code du lien d'invitation
-  const qr = g.status === 'lobby' ? g.code : '';
-  if (last.qr !== qr) {
-    $('qr').innerHTML = ''; last.qr = qr;
-    if (qr) new QRCode($('qr'), { text: `${location.origin}${location.pathname}?code=${qr}`, width: 160, height: 160 });
+  html('players', (ended ? players : active).map(p => `<li><b>${esc(p.name)}</b><span>${
+    lobby && host ? btn(p.role, 'role', 'alt', `data-u="${p.uid}" data-r="${p.role}"`)
+    : ended ? `${p.start_role}, ${p.captures} capture(s)`
+    : `${p.caught_at ? 'attrapé' : p.role}${p.out_zone ? ', hors zone' : ''} ${host && m.role !== 'chasseur' && p.role === 'fugitif' ? X.codes?.[p.uid] || '' : ''}`
+  } ${host && p.uid !== m.uid ? btn('Expulser', 'kick', 'danger', `data-u="${p.uid}"`) : ''}</span></li>`).join(''));
+  html('target', others.map(p => `<option value="${p.uid}">${esc(p.name)}</option>`).join(''));
+  html('chat', (X.chat || []).map(c => `<li><span><b>${esc(c.name)}</b> ${esc(c.body)}</span></li>`).join('') || '<li>Aucun message.</li>');
+  const reps = X.reports || [];
+  html('reports', reps.map(r => `<li><span>${esc(r.by)} signale ${esc(r.on)} : ${esc(r.reason)}. ${esc(r.detail || '')}</span><span>${[['ignore', 'Ignorer'], ['warn', 'Avertir'], ['kick', 'Expulser']].map(([a, l]) => btn(l, 'handle', 'alt', `data-u="${r.id}" data-r="${a}"`)).join(' ')}</span></li>`).join(''));
+  if (reps.length > (last.reps || 0)) { alertUser(520); say('Nouveau signalement.'); }
+  last.reps = reps.length;
+
+  const code = lobby ? g.code : '';
+  if (last.code !== code) {
+    $('qr').innerHTML = ''; last.code = code;
+    if (code) new QRCode($('qr'), { text: `${location.origin}${location.pathname}?code=${code}`, width: 140, height: 140 });
   }
-  $('radar').hidden = !live;
-  $('near').textContent = { proche: 'Très proche', moyen: 'À proximité', loin: 'Loin' }[near] || 'Aucun signal';
+  $('pill').hidden = !live;
+  $('pill').textContent = { proche: 'Très proche', moyen: 'À proximité', loin: 'Loin' }[near] || 'Aucun signal';
   if (near === 'proche' && last.near !== 'proche') alertUser(880);
   last.near = near;
-  if (S.ask && last.ask !== S.ask) alertUser(440);
-  last.ask = S.ask;
 
-  $('map').hidden = g.status === 'ended';
-  if ($('map').hidden) return;
-  if (!map) {
-    map = L.map('map');
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
-  }
   const zk = [g.id, g.lat, g.lng, g.shape, g.radius, g.h2].join();
-  if (last.zone !== zk) { map.invalidateSize(); map.setView([g.lat, g.lng], 16); drawZone(g); last.zone = zk; }
-  me?.remove();
-  if (pos) {
-    me = L.circleMarker([pos.latitude, pos.longitude]).addTo(map);
-    const out = g.status === 'playing' && !inZone(g);
-    if (out && !last.out) alertUser(220);
-    if (out) { last.since ||= Date.now(); say(`Hors zone : élimination dans ${Math.max(0, 60 - Math.round((Date.now() - last.since) / 1000))} s.`); }
+  if (last.zone !== zk) { last.zone = zk; drawZone(g); const r = ring(g); map.fitBounds(r.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds(r[0], r[0])), { padding: { top: 80, bottom: innerHeight * .5, left: 30, right: 30 } }); }
+  markers.forEach(x => x.remove());
+  markers = (X.pos || []).filter(p => p.u !== m.uid).map(p => marker(p.lat, p.lng, p.r === 'chasseur' ? '#ff4d6d' : '#14b87a', `${p.n}, il y a ${p.age} s`));
+  if (pos && g.status === 'playing') {
+    const out = !inZone(g);
+    if (out) { if (!last.out) alertUser(220); last.since ||= Date.now(); say(`Hors zone : élimination dans ${Math.max(0, 60 - Math.round((Date.now() - last.since) / 1000))} s.`); }
     else if (last.out) { say(); last.since = 0; }
     last.out = out;
   }
 }
 
-function stats() {
-  const h = JSON.parse(localStorage.history || '[]');
-  $('stats').innerHTML = `<p>${h.length} partie(s), ${h.filter(x => x.won).length} victoire(s), ${h.reduce((a, x) => a + x.captures, 0)} capture(s)</p>
-    <ul>${h.slice(0, 5).map(x => `<li>${x.date}, ${x.role}, ${x.won ? 'gagné' : 'perdu'}</li>`).join('')}</ul>`;
+async function stats() {
+  const { games: h, name } = await rpc('my_stats');
+  if (name) $('name').value = name;
+  $('stats').innerHTML = `<ul><li>Parties<b>${h.length}</b></li><li>Victoires<b>${h.filter(x => x.won).length}</b></li><li>Captures<b>${h.reduce((a, x) => a + x.captures, 0)}</b></li></ul>
+    <ul>${h.slice(0, 10).map(x => `<li>${new Date(x.at).toLocaleDateString('fr')}, ${x.role}<b>${x.won ? 'Gagné' : 'Perdu'}</b></li>`).join('')}</ul>`;
 }
-const pseudo = () => '';
+const named = () => { if ($('name').value.trim()) return true; show('me'); $('sheet').hidden = true; say('Choisis d’abord ton nom d’utilisateur.'); return false; };
 
-$('create').onclick = () => {
-  const p_name = pseudo(); say('Recherche de votre position…');
-  navigator.geolocation.getCurrentPosition(async ({ coords }) => enter(await rpc('create_game', {
-    p_name, p_mode: $('mode').value, p_minutes: +$('min').value, p_max: +$('max').value,
-    p_lat: coords.latitude, p_lng: coords.longitude, p_radius: +$('radius').value })),
-    () => say('La localisation est nécessaire pour placer la zone.'), { enableHighAccuracy: true });
+const credentials = () => ({ email: val('email'), password: val('password') });
+const auth = async call => { const { error } = await call; if (error) return say(error.message); say(); await start(); };
+const actions = {
+  login: () => auth(db.auth.signInWithPassword(credentials())),
+  signup: async () => { await auth(db.auth.signUp(credentials())); say('Si un e-mail de confirmation arrive, valide-le puis connecte-toi.'); },
+  google: () => auth(db.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.href } })),
+  logout: async () => { await db.auth.signOut(); delete localStorage.gid; location.reload(); },
+  setname: async () => { await rpc('set_username', { p: val('name') }); say('Nom enregistré.'); },
+  style: () => map.setStyle(STYLES[styleNo = 1 - styleNo]),
+  locate: () => locate(),
+  new: () => { if (named()) overlay('create'); },
+  cancel: () => show('map'),
+  zone: () => { overlay('place'); placing = true; preview(); locate(preview); },
+  create: async () => {
+    const z = draft(), pick = radio('pick'), minutes = +val('min');
+    const g = await rpc('create_game', { p_name: '', p_mode: radio('mode'), p_minutes: minutes, p_max: +val('max'), p_lat: z.lat, p_lng: z.lng, p_radius: z.radius });
+    await rpc('configure', { g, p_lat: z.lat, p_lng: z.lng, p_shape: z.shape, p_w: z.radius, p_h: z.h2, p_minutes: minutes, p_gps: +val('gps'), p_slow: +val('slow') });
+    if (pick === 'me') { const { data } = await db.auth.getSession(); await rpc('set_role', { g, p_uid: data.session.user.id, p_role: 'chasseur' }); }
+    localStorage['plan:' + g] = JSON.stringify({ pick, n: +val('hunters') });
+    enter(g);
+  },
+  join: async () => { if (named()) enter(await rpc('join_game', { p_code: val('code'), p_name: '' })); },
+  start: () => { const p = JSON.parse(localStorage['plan:' + gid] || '{"pick":"random","n":1}'); return rpc('start_game', { g: gid, p_random: p.pick === 'random', p_hunters: p.n }); },
+  role: d => rpc('set_role', { g: gid, p_uid: d.u, p_role: d.r === 'chasseur' ? 'fugitif' : 'chasseur' }),
+  pause: () => rpc('pause_game', { g: gid }),
+  end: () => rpc('end_game', { g: gid }),
+  again: () => rpc('new_round', { g: gid }),
+  leave: async () => { await rpc('leave_game', { g: gid }); home(); },
+  elim: async () => { await rpc('eliminate', { g: gid, p_code: val('elimcode') }); $('elimcode').value = ''; say('Fugitif éliminé.'); },
+  send: async () => { if (!val('text').trim()) return; await rpc('send', { g: gid, p: val('text') }); $('text').value = ''; },
+  report: async () => { await rpc('report', { g: gid, p_target: val('target'), p_reason: val('reason'), p_detail: val('detail') }); say('Signalement envoyé à l’hôte.'); },
+  kick: d => rpc('kick', { g: gid, p: d.u }),
+  handle: d => rpc('handle', { r: +d.u, act: d.r })
 };
-$('join').onclick = async () => enter(await rpc('join_game', { p_code: $('code').value, p_name: pseudo() }));
+document.addEventListener('click', async e => {
+  audio ||= new AudioContext();
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.t) { say(); show(b.dataset.t); return; }
+  say(); b.disabled = true;
+  try { await actions[b.dataset.a](b.dataset); if (gid && !['style', 'locate'].includes(b.dataset.a)) tick(); }
+  finally { b.disabled = false; }
+});
 
-$('game').onclick = async e => {
-  const b = e.target.closest('[data-a]'); if (!b) return;
-  const a = b.dataset.a, g = gid;
-  say();
-  if (a === 'leave') { gpsOff(); await rpc('leave_game', { g }); return home(); }
-  if (a === 'role') await rpc('set_role', { g, p_uid: b.dataset.u, p_role: b.dataset.r === 'chasseur' ? 'fugitif' : 'chasseur' });
-  if (a === 'random' || a === 'manual') await rpc('start_game', { g, p_random: a === 'random', p_hunters: +$('hunters').value });
-  if (a === 'pause') await rpc('pause_game', { g });
-  if (a === 'capture') await rpc('propose_capture', { g });
-  if (a === 'yes' || a === 'no') await rpc('answer_capture', { c: S.ask, ok: a === 'yes' });
-  if (a === 'again') await rpc('new_round', { g });
-  tick();
-};
-
+const opts = (a, unit) => a.map(v => `<option value="${v}">${v} ${unit}</option>`).join('');
+$('min').innerHTML = opts([15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180], 'min'); $('min').value = 30;
+$('gps').innerHTML = opts([3, 5, 10, 15], 's'); $('gps').value = 5; $('slow').innerHTML = opts([5, 10, 15, 30], 's');
+$('code').value = new URLSearchParams(location.search).get('code') || '';
+async function start() {
+  const { data } = await db.auth.getSession(), ok = !!data.session;
+  $('auth').hidden = ok; $('app').hidden = !ok;
+  if (!ok) return;
+  await stats(); show('map');
+  gid ? enter(gid) : locate();
+}
+start();
