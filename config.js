@@ -1,3 +1,4 @@
-// Supabase > Project Settings > API. La clé "anon" est publique par conception.
-const SUPABASE_URL = 'https://VOTRE-PROJET.supabase.co';
-const SUPABASE_KEY = 'VOTRE_CLE_ANON';
+// Clé "publishable" : publique par conception.
+const SUPABASE_URL = 'https://awcxgitpmsaeqwjfraqo.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_ndlO9Y9tJORrGmASvLPT3Q_UiEq9E3M';
+
