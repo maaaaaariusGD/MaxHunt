@@ -1,0 +1,20 @@
+:root{color-scheme:dark;--bg:#050505;--card:#0f1512;--ink:#d7e0da;--c:#00ff41}
+body{margin:0 auto;max-width:480px;padding:16px;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+body.chasseur{--c:#ff5470}body.fugitif{--c:#00ff41}
+h1{font:700 36px ui-monospace,Menlo,monospace;margin:0 0 12px;color:var(--c)}
+label,details,section{display:block;margin:12px 0}.row input{width:auto}
+input,select,button{box-sizing:border-box;width:100%;padding:13px;margin-top:4px;border-radius:0;border:1px solid #1f5c33;background:var(--card);color:var(--ink);font:inherit}
+button{background:var(--c);color:#050505;font-weight:800;border:0;margin:6px 0}
+button.alt{background:var(--card);color:var(--ink)}
+summary{padding:13px;background:var(--card);border-radius:0;font-weight:800}
+#msg{color:#ffd166}#map{height:280px;border-radius:0;margin:12px 0}
+#top{font-size:20px;font-weight:700}#top strong{display:block;font-size:56px;font-variant-numeric:tabular-nums}
+li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #1c2b21}
+ul{padding:0}li button{width:auto;padding:8px}
+#radar{position:relative;width:180px;height:180px;margin:12px auto;border-radius:50%;border:2px solid var(--c);display:grid;place-items:center;overflow:hidden;background:repeating-radial-gradient(circle,transparent 0 28px,#1f5c33 29px 30px)}
+#radar i{position:absolute;inset:0;background:conic-gradient(var(--c),transparent 70deg);opacity:.35;animation:s 3s linear infinite}
+#radar b{position:relative;background:var(--bg);padding:6px 10px;border-radius:0}
+#qr{width:max-content;margin:auto;background:#fff;padding:8px}#qr:empty{display:none}
+@keyframes s{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){#radar i{animation:none}}
+[hidden]{display:none!important}
+body{background-image:linear-gradient(#00ff410a 1px,transparent 1px),linear-gradient(90deg,#00ff410a 1px,transparent 1px);background-size:24px 24px}h1,h2,summary,button,#top,#mycode{font-family:ui-monospace,Menlo,monospace}button{box-shadow:0 0 10px #00ff4130}button:disabled{opacity:.5}

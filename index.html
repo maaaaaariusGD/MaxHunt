@@ -1,0 +1,39 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="manifest.json"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#050505"><title>MaxHunt</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css"></head><body>
+<h1>MaxHunt</h1><p id="msg" role="alert"></p>
+<main id="auth" hidden><label>E-mail<input id="email" type="email"></label><label>Mot de passe<input id="password" type="password"></label>
+<button id="login">Se connecter</button><button id="signup" class="alt">Créer un compte</button><button id="google" class="alt">Continuer avec Google</button></main>
+<main id="home" hidden>
+ <label>Nom d’utilisateur (unique)<input id="name" maxlength="20"></label><button id="setname" class="alt">Enregistrer le nom</button>
+ <details><summary>Créer une partie</summary>
+  <label>Mode<select id="mode"><option value="classique">Classique</option><option value="infection">Infection</option><option value="survivant">Survivant</option></select></label>
+  <label>Durée (minutes)<select id="min"></select></label>
+  <label>Joueurs maximum<input id="max" type="number" value="20" min="2" max="20"></label>
+  <label>Rayon de la zone (mètres, centrée sur vous)<input id="radius" type="number" value="300" min="50" max="3000"></label>
+  <button id="create">Créer la partie</button></details>
+ <label>Code d’invitation<input id="code" maxlength="8" autocapitalize="characters"></label>
+ <button id="join">Rejoindre la partie</button>
+ <section><h2>Profil et statistiques</h2><div id="stats"></div></section>
+ <section><h2>Paramètres</h2><label class="row"><input id="sound" type="checkbox" checked> Sons et vibrations</label></section>
+ <p>Règles : à pied uniquement, aucun contact, aucune poursuite physique, respectez la route et les lieux privés.</p>
+ <button id="logout" class="alt">Se déconnecter</button>
+</main>
+<main id="game" hidden>
+ <div id="top"></div><div id="radar" hidden><i></i><b id="near"></b></div>
+ <div id="map" hidden></div><div id="panel"></div>
+ <div id="qrbox"><div id="qr"></div></div>
+ <div id="mycode"></div><div id="actions"></div>
+ <details id="settings" hidden><summary>Réglages de l’hôte</summary><p>Avant le départ, touchez la carte pour placer le centre.</p>
+  <label>Forme<select id="shape"><option value="cercle">Cercle</option><option value="carre">Carré</option><option value="rectangle">Rectangle</option></select></label>
+  <label>Rayon ou demi-largeur (m)<input id="w" type="number" min="50" max="3000"></label><label>Demi-hauteur du rectangle (m)<input id="h" type="number" min="50" max="3000"></label>
+  <label>Durée (minutes)<select id="dur"></select></label><label>GPS toutes les (s)<select id="gps"></select></label><label>Slow mode (s)<select id="slow"></select></label>
+  <button data-a="save">Enregistrer les réglages</button><ul id="admin"></ul><ul id="reports"></ul></details>
+ <details><summary>Chat</summary><ul id="chat" style="max-height:220px;overflow:auto"></ul><input id="text" maxlength="300" placeholder="Message"><button data-a="send">Envoyer</button></details>
+ <details><summary>Signaler un problème</summary><select id="target"></select><select id="reason"><option>Triche</option><option>Comportement</option><option>Danger</option><option>Autre</option></select><input id="detail" placeholder="Description (facultative)"><button data-a="report">Envoyer à l’hôte</button></details>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script><script src="app.js"></script><script src="maxhunt.js"></script></body></html>
