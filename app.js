@@ -9,7 +9,7 @@ const say = t => $('msg').textContent = t || '';
 const html = (id, v) => { if (last[id] !== v) $(id).innerHTML = last[id] = v; };
 
 // Carte
-const STYLES = ['https://tiles.openfreemap.org/styles/fiord', 'https://tiles.openfreemap.org/styles/liberty'];
+const STYLES = ['https://tiles.openfreemap.org/styles/dark', 'https://tiles.openfreemap.org/styles/liberty'];
 let styleNo = 0;
 const map = new maplibregl.Map({ container: 'map', style: STYLES[0], center: [2.35, 48.85], zoom: 14, attributionControl: false });
 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-left');
@@ -29,6 +29,17 @@ function paint() {
   } catch (e) { /* style pas encore prêt */ }
 }
 map.on('styledata', paint);
+// Teinte le fond sombre en vert
+map.on('style.load', () => {
+  if (styleNo) return;
+  for (const { id, type, 'source-layer': src } of map.getStyle().layers) {
+    const set = (k, v) => map.setPaintProperty(id, k, v);
+    if (type === 'background') set('background-color', '#060a08');
+    else if (type === 'fill') set('fill-color', src === 'water' ? '#06281b' : src === 'building' ? '#102018' : '#0a130e');
+    else if (type === 'line') set('line-color', src === 'transportation' ? '#1f6b3a' : '#143322');
+    else if (type === 'symbol') { set('text-color', '#8fd6a5'); set('text-halo-color', '#050505'); }
+  }
+});
 function drawZone(z) { zone = z; map.getSource('zone') ? map.getSource('zone').setData(geo()) : paint(); }
 function marker(lat, lng, color, label) {
   const el = document.createElement('div'); el.className = 'dot'; el.style.background = color;
@@ -150,7 +161,7 @@ function render() {
     $('qr').innerHTML = ''; last.code = code;
     if (code) new QRCode($('qr'), { text: `${location.origin}${location.pathname}?code=${code}`, width: 140, height: 140 });
   }
-  $('pill').hidden = !live;
+  $('pill').hidden = $('radar').hidden = !live;
   $('pill').textContent = { proche: 'Très proche', moyen: 'À proximité', loin: 'Loin' }[near] || 'Aucun signal';
   if (near === 'proche' && last.near !== 'proche') alertUser(880);
   last.near = near;
